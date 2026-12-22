@@ -1,0 +1,3 @@
+interface:
+  display_name: "译书流程"
+  short_description: "用 Yushu 完成整书翻译、断点恢复、中文 EPUB 导出与交付验收"

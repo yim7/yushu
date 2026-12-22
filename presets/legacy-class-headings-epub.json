@@ -1,0 +1,7 @@
+{
+  "epub": {
+    "code_classes": ["code1c"],
+    "heading_classes": ["chap", "chap1", "chap1a", "chap1b", "chap2", "h", "boxtitle"],
+    "caption_classes": ["cap"]
+  }
+}

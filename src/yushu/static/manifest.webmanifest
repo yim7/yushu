@@ -1,0 +1,21 @@
+{
+  "name": "译书 · 双语阅读器",
+  "short_name": "译书",
+  "description": "本地优先、可追溯的双语书籍阅读器",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f4ec",
+  "theme_color": "#f7f4ec",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
