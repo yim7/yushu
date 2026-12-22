@@ -8,13 +8,13 @@ import latex2mathml.converter as _latex2mathml
 from defusedxml import ElementTree
 
 _DISPLAY_BLOCK_RE = re.compile(r"^\s*\$\$(.+?)\$\$\s*$", re.DOTALL)
-# 仅匹配非空、非纯货币数字（如 $100）的行内 $...$ 公式，且不跨 $$。
-_INLINE_MATH_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$|\s)(.+?)(?<!\s)(?<!\\)\$(?!\$)")
+# 匹配非空行内 $...$ 公式，不跨 $$，且闭 $ 后不紧跟数字（避免把 "$10 and $20" 误配成公式）。
+_INLINE_MATH_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$|\s)(.+?)(?<!\s)(?<!\\)\$(?!\$|\d)")
 _EQNO_RE = re.compile(r"\\(?:eqno|tag)\{([^{}]+)\}")
 _TRAILING_TAG_RE = re.compile(r"\s*\\(?:eqno|tag)\{([^{}]+)\}\s*$")
 _TRAILING_QUAD_PAREN_RE = re.compile(r"\s*\\q?quad\s*\(([0-9A-Za-z.\-]+)\)\s*$")
-_ALIGNED_RE = re.compile(r"\\(begin|end)\{aligned\}")
-_PURE_CURRENCY_RE = re.compile(r"^\d+(?:[.,]\d+)*(?:\s*(?:million|billion|thousand|[KMBkmb]))?$")
+_ALIGNED_RE = re.compile(r"\\(begin|end)\{aligned\}(?:\[[tbc]\])?")
+_CURRENCY_UNIT_RE = re.compile(r"^\d+(?:[.,]\d+)*\s*(?:million|billion|thousand|[KMBkmb])$")
 _MATHML_SANITIZER_VERSION = 1
 
 
@@ -83,7 +83,7 @@ def annotate_latex_math_in_block(
     cursor = 0
     for match in _INLINE_MATH_RE.finditer(normalised_text):
         inner = match.group(1).strip()
-        if not inner or _PURE_CURRENCY_RE.fullmatch(inner):
+        if not inner or _CURRENCY_UNIT_RE.fullmatch(inner):
             continue
         out_parts.append(normalised_text[cursor : match.start()])
         source_parts.append(normalised_text[cursor : match.start()])

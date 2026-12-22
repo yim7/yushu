@@ -255,3 +255,31 @@ class EpubExportTests(unittest.TestCase):
         self.assertEqual(2, xhtml.count('display="block"'))
         self.assertNotIn("<pre class=\"code-block\"", xhtml)
         self.assertIn('properties="mathml"', opf)
+
+    def test_math_convert_handles_aligned_t_and_numeric_inline_math_without_currency_false_positive(
+        self,
+    ) -> None:
+        from yushu.math_convert import annotate_latex_math_in_block, latex_to_trusted_mathml
+
+        aligned = latex_to_trusted_mathml(
+            r"\begin{aligned}[t] \lim_{x\to c} x^2 &= c^2 \end{aligned}",
+            display="inline",
+        )
+        self.assertIn("markup", aligned)
+
+        num_text, num_meta = annotate_latex_math_in_block(
+            "From second $1$ to second $2$, limit is $0$.",
+            {},
+            block_key="b-num",
+        )
+        self.assertEqual("From second 1 to second 2, limit is 0.", num_text)
+        self.assertEqual(3, len(num_meta["inline_math_spans"]))
+        self.assertNotIn("$", num_meta["inline_source_text"])
+
+        cur_text, cur_meta = annotate_latex_math_in_block(
+            "Prices ranged between $10 and $20 yesterday.",
+            {},
+            block_key="b-cur",
+        )
+        self.assertEqual("Prices ranged between $10 and $20 yesterday.", cur_text)
+        self.assertNotIn("inline_math_spans", cur_meta)
