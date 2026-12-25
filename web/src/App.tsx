@@ -43,6 +43,9 @@ export function App() {
       prefs={prefs}
       onUpdatePrefs={updatePrefs}
       onOpenBook={(bookId) => navigate({ name: "book", bookId })}
+      onOpenSection={(bookId, sectionId) =>
+        navigate({ name: "reader", bookId, sectionId })
+      }
     />
   );
 }

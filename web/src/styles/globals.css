@@ -61,8 +61,9 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --reader-font-size: 18px;
   --reader-line-height: 1.94;
-  --reader-measure: 760px;
-  --header-height: 58px;
+  --reader-measure-chars: 36;
+  --reader-font: var(--serif);
+  --header-height: 56px;
 }
 
 :root[data-theme="sepia"] {
@@ -177,4 +178,93 @@
 
 .skip-link:focus {
   transform: translateY(0);
+}
+
+/* 字号滑块 */
+.reader-range {
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.reader-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--range-fill, 50%), var(--line) var(--range-fill, 50%));
+}
+
+.reader-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.reader-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.reader-range::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper-raised);
+  box-shadow: 0 1px 4px rgba(30, 22, 12, 0.25);
+  -webkit-appearance: none;
+}
+
+.reader-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper-raised);
+  box-shadow: 0 1px 4px rgba(30, 22, 12, 0.25);
+}
+
+/* 抽屉 / 气泡 / 对话框入场动画（Radix data-state） */
+@keyframes overlay-in {
+  from { opacity: 0; }
+}
+@keyframes sheet-in-bottom {
+  from { transform: translateY(100%); }
+}
+@keyframes sheet-in-right {
+  from { transform: translateX(100%); }
+}
+@keyframes sheet-in-left {
+  from { transform: translateX(-100%); }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+@keyframes toolbar-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+.anim-overlay[data-state="open"] { animation: overlay-in 200ms ease-out; }
+.anim-sheet-bottom[data-state="open"] { animation: sheet-in-bottom 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+.anim-sheet-right[data-state="open"] { animation: sheet-in-right 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+.anim-sheet-left[data-state="open"] { animation: sheet-in-left 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+.anim-pop[data-state="open"] { animation: pop-in 160ms ease-out; }
+.anim-dialog[data-state="open"] { animation: dialog-in 200ms ease-out; }
+.anim-toolbar-docked { animation: toolbar-in 200ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }

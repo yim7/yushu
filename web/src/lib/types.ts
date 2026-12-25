@@ -214,12 +214,18 @@ export interface Term {
   first_source_block_id?: string | null;
 }
 
-export type ReaderTheme = "paper" | "sepia" | "night";
+/** 实际渲染用的纸张主题。 */
+export type ResolvedTheme = "paper" | "sepia" | "night";
+/** 用户选择的主题；"auto" 跟随系统明暗切换宣纸 / 暗夜。 */
+export type ReaderTheme = "auto" | ResolvedTheme;
 export type ReaderDensity = "compact" | "comfortable" | "airy";
+/** 正文字体：宋体（衬线）或黑体（无衬线）。 */
+export type ReaderFont = "serif" | "sans";
 
 export interface ReaderPrefs {
   theme: ReaderTheme;
   fontSize: number;
+  fontFamily: ReaderFont;
   density: ReaderDensity;
   sidebarCollapsed: boolean;
   bilingualInline: boolean;

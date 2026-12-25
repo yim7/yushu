@@ -2,19 +2,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
-  BookMarked,
-  List,
+  Clock3,
+  CornerUpLeft,
   Loader2,
   RefreshCw,
-  StickyNote,
-  Type,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnnotationEditorDialog } from "@/components/AnnotationEditorDialog";
 import { AnnotationsDrawer } from "@/components/AnnotationsDrawer";
-import { AppearancePopover } from "@/components/AppearancePopover";
-import { AppHeader } from "@/components/AppHeader";
 import { ReaderBlocks } from "@/components/ReaderBlock";
+import { ChapterList } from "@/components/reader/ChapterList";
+import { FootnotePreviewCard } from "@/components/reader/FootnotePreviewCard";
+import { ReaderHeader } from "@/components/reader/ReaderHeader";
+import { ReaderMobileBar } from "@/components/reader/ReaderMobileBar";
 import { SelectionToolbar } from "@/components/SelectionToolbar";
 import { SourceInspector } from "@/components/SourceInspector";
 import { TermsDrawer } from "@/components/TermsDrawer";
@@ -32,6 +33,17 @@ import {
 } from "@/lib/format";
 import { captureSelectionSegments } from "@/lib/inline";
 import { getBookProgress, saveBookProgress } from "@/lib/progress";
+import {
+  estimateReadingMinutes,
+  extractChapterHeadings,
+  remainingLabel,
+} from "@/lib/reading";
+import {
+  COARSE_POINTER_QUERY,
+  PHONE_QUERY,
+  WIDE_QUERY,
+  useMediaQuery,
+} from "@/lib/useMediaQuery";
 import type {
   Annotation,
   AnnotationSegment,
@@ -57,6 +69,16 @@ type EditorState =
   | { mode: "new"; segments: AnnotationSegment[]; quote: string }
   | { mode: "edit"; annotation: Annotation };
 
+interface FootnotePreviewState {
+  block: SourceBlock;
+  label: string;
+  rect: DOMRect;
+}
+
+/** 点击这些元素时不切换手机端沉浸模式（它们有自己的交互）。 */
+const INTERACTIVE_SELECTOR =
+  ".reader-block, button, a, input, textarea, figure, pre, table, math, [role='toolbar'], [role='dialog'], .reader-doc-title.is-selectable";
+
 function matchingTitleBlock(blocks: SourceBlock[], heading: string): SourceBlock | null {
   const first = blocks[0];
   if (!first || first.kind !== "heading" || !first.translated_text) return null;
@@ -72,6 +94,34 @@ function matchingTitleBlock(blocks: SourceBlock[], heading: string): SourceBlock
   return norm(first.translated_text) === norm(heading) ? first : null;
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return Boolean(el.closest("input, textarea, select, [contenteditable='true'], [role='dialog']"));
+}
+
+function ReaderSkeleton() {
+  return (
+    <div className="reader-prose" aria-busy="true" aria-label="正在打开章节">
+      <div className="reader-doc-head animate-pulse">
+        <div className="mb-4 h-3 w-24 rounded bg-paper-deep" />
+        <div className="mb-3 h-8 w-3/4 rounded bg-paper-deep" />
+        <div className="h-3 w-1/2 rounded bg-paper-soft" />
+      </div>
+      <div className="animate-pulse space-y-7">
+        {[0, 1, 2].map((p) => (
+          <div key={p} className="space-y-3">
+            <div className="h-4 rounded bg-paper-soft" />
+            <div className="h-4 rounded bg-paper-soft" />
+            <div className="h-4 rounded bg-paper-soft" />
+            <div className="h-4 w-2/3 rounded bg-paper-soft" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ReaderPage({
   bookId,
   sectionId,
@@ -84,28 +134,30 @@ export function ReaderPage({
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
 
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const isWide = useMediaQuery(WIDE_QUERY, true);
+  const isCoarse = useMediaQuery(COARSE_POINTER_QUERY);
+  /** 触摸设备上划词工具栏与脚注预览停靠底部，避开系统原生选区菜单。 */
+  const dockFloating = isCoarse || !isWide;
+
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const serverProgressTimerRef = useRef<number | null>(null);
   const selectionTimerRef = useRef<number | null>(null);
+  const scrollFrameRef = useRef<number | null>(null);
   const restoredSectionRef = useRef<string | null>(null);
   const lastScrollTopRef = useRef(0);
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [chromeHidden, setChromeHidden] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth < 768 : false,
-  );
-  const [isTouchViewport, setIsTouchViewport] = useState(() =>
-    typeof window !== "undefined"
-      ? window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth < 1024
-      : false,
-  );
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [sourcePinned, setSourcePinned] = useState(false);
   const [flashedBlockId, setFlashedBlockId] = useState<string | null>(null);
   const [pendingFocusBlockId, setPendingFocusBlockId] = useState<string | null>(null);
+  const [footnotePreview, setFootnotePreview] = useState<FootnotePreviewState | null>(null);
+  const [returnScrollTop, setReturnScrollTop] = useState<number | null>(null);
 
-  const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
+  const [chaptersDrawerOpen, setChaptersDrawerOpen] = useState(false);
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
 
@@ -115,26 +167,22 @@ export function ReaderPage({
 
   useEffect(() => {
     document.body.classList.add("is-reading");
-    const updateTouch = () => {
-      setIsMobileViewport(window.innerWidth < 768);
-      setIsTouchViewport(
-        Boolean(window.matchMedia?.("(pointer: coarse)").matches) || window.innerWidth < 1024,
-      );
-    };
-    window.addEventListener("resize", updateTouch);
     return () => {
       document.body.classList.remove("is-reading");
-      window.removeEventListener("resize", updateTouch);
       if (progressTimerRef.current) window.clearTimeout(progressTimerRef.current);
       if (serverProgressTimerRef.current) window.clearTimeout(serverProgressTimerRef.current);
       if (selectionTimerRef.current) window.clearTimeout(selectionTimerRef.current);
+      if (scrollFrameRef.current) window.cancelAnimationFrame(scrollFrameRef.current);
     };
   }, []);
 
-  // Reset per-section transient states when switching chapters
+  // 切换章节时重置本章临时状态
   useEffect(() => {
     setSelectedBlockId(null);
     setToolbar(null);
+    setFootnotePreview(null);
+    setReturnScrollTop(null);
+    setActiveHeadingId(null);
     setScrollProgress(0);
     setChromeHidden(false);
     lastScrollTopRef.current = 0;
@@ -240,15 +288,33 @@ export function ReaderPage({
     onError: (err: Error) => pushToast(err.message, "error"),
   });
 
-  const blocks = sectionQuery.data?.blocks || [];
-  const annotations = sectionQuery.data?.annotations || [];
+  const blocks = useMemo(() => sectionQuery.data?.blocks || [], [sectionQuery.data]);
+  const currentBlockIds = useMemo(() => new Set(blocks.map((b) => b.id)), [blocks]);
+  const annotations = useMemo(() => sectionQuery.data?.annotations || [], [sectionQuery.data]);
   const sections = bookQuery.data?.sections || [];
   const book = bookQuery.data?.book || null;
   const listedSection = sections.find((s) => s.id === sectionId) || null;
   const section =
     listedSection || sectionQuery.data?.section
-      ? { ...listedSection, ...sectionQuery.data?.section } as NonNullable<typeof listedSection>
+      ? ({ ...listedSection, ...sectionQuery.data?.section } as NonNullable<typeof listedSection>)
       : null;
+
+  const sectionIndex = sections.findIndex((s) => s.id === sectionId);
+  const prevSection = sectionIndex > 0 ? sections[sectionIndex - 1] : null;
+  const nextSection =
+    sectionIndex >= 0 && sectionIndex < sections.length - 1 ? sections[sectionIndex + 1] : null;
+
+  const translatedHeading = sectionDisplayTitle(section, Math.max(0, sectionIndex));
+  const titleBlock = useMemo(
+    () => matchingTitleBlock(blocks, translatedHeading),
+    [blocks, translatedHeading],
+  );
+  const bodyBlocks = useMemo(
+    () => (titleBlock ? blocks.slice(1) : blocks),
+    [blocks, titleBlock],
+  );
+  const chapterHeadings = useMemo(() => extractChapterHeadings(bodyBlocks), [bodyBlocks]);
+  const readingMinutes = useMemo(() => estimateReadingMinutes(blocks), [blocks]);
 
   const scrollToBlock = useCallback((blockId: string) => {
     const el = document.getElementById(`block-${blockId}`);
@@ -260,7 +326,34 @@ export function ReaderPage({
     }, 1600);
   }, []);
 
-  // Scroll to a deferred target block after cross-chapter annotation jump, or restore saved progress
+  const handleJumpFootnoteWithReturn = useCallback(
+    (noteBlockId: string) => {
+      const container = mainScrollRef.current;
+      if (container) setReturnScrollTop(container.scrollTop);
+      setFootnotePreview(null);
+      scrollToBlock(noteBlockId);
+    },
+    [scrollToBlock],
+  );
+
+  const handlePreviewFootnote = useCallback(
+    (noteBlockId: string, anchorEl: HTMLElement, label: string) => {
+      const noteBlock = blocks.find((b) => b.id === noteBlockId);
+      if (!noteBlock) {
+        handleJumpFootnoteWithReturn(noteBlockId);
+        return;
+      }
+      setToolbar(null);
+      setFootnotePreview({
+        block: noteBlock,
+        label,
+        rect: anchorEl.getBoundingClientRect(),
+      });
+    },
+    [blocks, handleJumpFootnoteWithReturn],
+  );
+
+  // 跨章跳转笔记后定位目标段落，或恢复上次阅读位置
   useEffect(() => {
     if (sectionQuery.isLoading || progressQuery.isLoading || blocks.length === 0) return;
     if (pendingFocusBlockId) {
@@ -288,17 +381,22 @@ export function ReaderPage({
       window.requestAnimationFrame(() => {
         const container = mainScrollRef.current;
         if (!container) return;
+        let restored = false;
         if (saved.blockId) {
           const el = document.getElementById(`block-${saved.blockId}`);
-          if (el) {
+          if (el && el.offsetTop > 240) {
             el.scrollIntoView({ behavior: "auto", block: "start" });
-            return;
+            restored = true;
           }
         }
-        const max = Math.max(0, container.scrollHeight - container.clientHeight);
-        if (max > 0 && saved.scrollRatio > 0.02) {
-          container.scrollTop = Math.round(max * saved.scrollRatio);
+        if (!restored) {
+          const max = Math.max(0, container.scrollHeight - container.clientHeight);
+          if (max > 0 && saved.scrollRatio > 0.02) {
+            container.scrollTop = Math.round(max * saved.scrollRatio);
+            restored = true;
+          }
         }
+        if (restored) pushToast("已回到上次读到的位置。");
       });
     } else {
       saveBookProgress(bookId, { sectionId, scrollRatio: 0, updatedAt: Date.now() });
@@ -310,20 +408,64 @@ export function ReaderPage({
     pendingFocusBlockId,
     progressQuery.data,
     progressQuery.isLoading,
+    pushToast,
     scrollToBlock,
     sectionId,
     sectionQuery.isLoading,
   ]);
 
-  // Global Escape handler & iPadOS-friendly debounced selectionchange listener
+  const overlayOpen =
+    Boolean(editor) || annotationsOpen || termsOpen || chaptersDrawerOpen;
+
+  const goPrev = useCallback(() => {
+    if (prevSection) onOpenSection(bookId, prevSection.id);
+  }, [bookId, onOpenSection, prevSection]);
+  const goNext = useCallback(() => {
+    if (nextSection) onOpenSection(bookId, nextSection.id);
+  }, [bookId, nextSection, onOpenSection]);
+
+  // Esc 收起浮层；← / → 翻章；[ 切换目录；B 切换双语；iPadOS 友好的防抖选区监听
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (toolbar) setToolbar(null);
-      else if (selectedBlockId && !sourcePinned) setSelectedBlockId(null);
+      if (event.key === "Escape") {
+        if (footnotePreview) setFootnotePreview(null);
+        else if (toolbar) setToolbar(null);
+        else if (returnScrollTop !== null) setReturnScrollTop(null);
+        else if (selectedBlockId && !sourcePinned) setSelectedBlockId(null);
+        return;
+      }
+      if (
+        event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        overlayOpen ||
+        isEditableTarget(event.target)
+      ) {
+        return;
+      }
+      if (
+        (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+        !event.shiftKey &&
+        !window.getSelection()?.toString()
+      ) {
+        event.preventDefault();
+        if (event.key === "ArrowLeft") goPrev();
+        else goNext();
+        return;
+      }
+      if (event.key === "[" && !event.shiftKey) {
+        event.preventDefault();
+        if (isWide) onUpdatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed });
+        else setChaptersDrawerOpen((v) => !v);
+        return;
+      }
+      if ((event.key === "b" || event.key === "B") && !window.getSelection()?.toString()) {
+        event.preventDefault();
+        onUpdatePrefs({ bilingualInline: !prefs.bilingualInline });
+      }
     };
     const onSelectionChange = () => {
-      if (editor || annotationsOpen || termsOpen) return;
+      if (overlayOpen) return;
       if (selectionTimerRef.current) window.clearTimeout(selectionTimerRef.current);
       selectionTimerRef.current = window.setTimeout(() => {
         const sel = window.getSelection();
@@ -333,6 +475,7 @@ export function ReaderPage({
         }
         const captured = captureSelectionSegments(sel, blocks);
         if (captured) {
+          setFootnotePreview(null);
           setToolbar({ mode: "new", segments: captured.segments, rect: captured.rect });
         }
       }, 180);
@@ -343,27 +486,66 @@ export function ReaderPage({
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("selectionchange", onSelectionChange);
     };
-  }, [annotationsOpen, blocks, editor, selectedBlockId, sourcePinned, termsOpen, toolbar]);
+  }, [
+    blocks,
+    footnotePreview,
+    goNext,
+    goPrev,
+    isWide,
+    onUpdatePrefs,
+    overlayOpen,
+    prefs.bilingualInline,
+    prefs.sidebarCollapsed,
+    returnScrollTop,
+    selectedBlockId,
+    sourcePinned,
+    toolbar,
+  ]);
 
-  // Text selection capture on pointerup inside the prose area
   const handleProsePointerUp = useCallback(() => {
     window.setTimeout(() => {
       const captured = captureSelectionSegments(window.getSelection(), blocks);
       if (captured) {
+        setFootnotePreview(null);
         setToolbar({ mode: "new", segments: captured.segments, rect: captured.rect });
       }
     }, 60);
   }, [blocks]);
 
-  const handleSelectBlock = useCallback((block: SourceBlock) => {
-    setToolbar(null);
-    setSelectedBlockId(block.id);
-  }, []);
+  // 手机：轻点正文留白处切换沉浸模式（隐藏 / 显示上下工具栏）
+  const handleProseClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      if (!isPhone) return;
+      const target = event.target as HTMLElement;
+      if (target.closest(INTERACTIVE_SELECTOR)) return;
+      if (window.getSelection()?.toString().trim()) return;
+      setChromeHidden((hidden) => !hidden);
+    },
+    [isPhone],
+  );
+
+  const handleSelectBlock = useCallback(
+    (block: SourceBlock) => {
+      setToolbar(null);
+      setFootnotePreview(null);
+      setSelectedBlockId((curr) => (curr === block.id && isWide ? null : block.id));
+    },
+    [isWide],
+  );
+
+  const handleStepInspectorBlock = useCallback(
+    (nextBlock: SourceBlock) => {
+      setSelectedBlockId(nextBlock.id);
+      scrollToBlock(nextBlock.id);
+    },
+    [scrollToBlock],
+  );
 
   const handleClickAnnotation = useCallback(
     (annotationId: string, anchorEl: HTMLElement) => {
       const ann = annotations.find((a) => a.id === annotationId);
       if (!ann) return;
+      setFootnotePreview(null);
       setToolbar({
         mode: "existing",
         annotation: ann,
@@ -377,6 +559,7 @@ export function ReaderPage({
     (ann: Annotation) => {
       const firstBlockId = ann.segments?.[0]?.source_block_id;
       if (!firstBlockId) return;
+      setAnnotationsOpen(false);
       if (ann.section_id === sectionId) {
         scrollToBlock(firstBlockId);
       } else {
@@ -387,24 +570,88 @@ export function ReaderPage({
     [bookId, onOpenSection, scrollToBlock, sectionId],
   );
 
+  const persistProgress = useCallback(
+    (el: HTMLElement, ratio: number) => {
+      if (progressTimerRef.current) window.clearTimeout(progressTimerRef.current);
+      progressTimerRef.current = window.setTimeout(() => {
+        const containerTop = el.getBoundingClientRect().top + 80;
+        let visibleBlockId: string | undefined;
+        const nodes = el.querySelectorAll<HTMLElement>("[id^='block-']");
+        for (const node of nodes) {
+          if (node.getBoundingClientRect().bottom >= containerTop) {
+            visibleBlockId = node.id.replace(/^block-/, "");
+            break;
+          }
+        }
+        saveBookProgress(bookId, {
+          sectionId,
+          blockId: visibleBlockId,
+          scrollRatio: ratio,
+          updatedAt: Date.now(),
+        });
+        if (serverProgressTimerRef.current) window.clearTimeout(serverProgressTimerRef.current);
+        serverProgressTimerRef.current = window.setTimeout(() => {
+          api
+            .saveReadingProgress(bookId, {
+              section_id: sectionId,
+              block_id: visibleBlockId || null,
+              scroll_ratio: ratio,
+            })
+            .then(() => {
+              queryClient.invalidateQueries({ queryKey: ["book-progress", bookId] });
+            })
+            .catch(() => {});
+        }, 900);
+      }, 350);
+    },
+    [bookId, queryClient, sectionId],
+  );
+
+  const handleScroll = useCallback(
+    (event: React.UIEvent<HTMLElement>) => {
+      const el = event.currentTarget;
+      if (scrollFrameRef.current) return;
+      scrollFrameRef.current = window.requestAnimationFrame(() => {
+        scrollFrameRef.current = null;
+        const currentTop = el.scrollTop;
+        const max = Math.max(0, el.scrollHeight - el.clientHeight);
+        const ratio = max > 0 ? Math.min(1, Math.max(0, currentTop / max)) : 0;
+        setScrollProgress(ratio * 100);
+
+        if (chapterHeadings.length > 0) {
+          const threshold = el.getBoundingClientRect().top + 132;
+          let currentHeading: string | null = null;
+          for (const h of chapterHeadings) {
+            const node = document.getElementById(`block-${h.id}`);
+            if (node && node.getBoundingClientRect().top <= threshold) {
+              currentHeading = h.id;
+            } else if (node) {
+              break;
+            }
+          }
+          setActiveHeadingId(currentHeading);
+        }
+
+        if (isPhone) {
+          const delta = currentTop - lastScrollTopRef.current;
+          if (currentTop < 48 || max - currentTop < 80) setChromeHidden(false);
+          else if (delta > 12) setChromeHidden(true);
+          else if (delta < -14) setChromeHidden(false);
+        }
+        lastScrollTopRef.current = currentTop;
+        if (!dockFloating) {
+          setToolbar((curr) => (curr ? null : curr));
+          setFootnotePreview((curr) => (curr ? null : curr));
+        }
+        persistProgress(el, ratio);
+      });
+    },
+    [chapterHeadings, dockFloating, isPhone, persistProgress],
+  );
+
   const selectedBlock = useMemo(
     () => blocks.find((b) => b.id === selectedBlockId) || null,
     [blocks, selectedBlockId],
-  );
-
-  const sectionIndex = sections.findIndex((s) => s.id === sectionId);
-  const prevSection = sectionIndex > 0 ? sections[sectionIndex - 1] : null;
-  const nextSection =
-    sectionIndex >= 0 && sectionIndex < sections.length - 1 ? sections[sectionIndex + 1] : null;
-
-  const translatedHeading = sectionDisplayTitle(section, Math.max(0, sectionIndex));
-  const titleBlock = useMemo(
-    () => matchingTitleBlock(blocks, translatedHeading),
-    [blocks, translatedHeading],
-  );
-  const bodyBlocks = useMemo(
-    () => (titleBlock ? blocks.slice(1) : blocks),
-    [blocks, titleBlock],
   );
 
   const translatableCount = blocks.filter((b) => b.translatable).length;
@@ -431,92 +678,71 @@ export function ReaderPage({
   const status = translationStatusInfo(section?.translation_status);
   const translatedSections = sections.filter((s) => s.translation_status === "translated").length;
 
-  const inspectorVisible = Boolean(selectedBlock || sourcePinned);
-
-  const renderChapterList = (closeMobile?: boolean) => (
-    <nav className="flex-1 overflow-y-auto px-2.5 py-3" aria-label="章节列表">
-      {sections.map((sec, idx) => {
-        const active = sec.id === sectionId;
-        const ready = sec.translation_status === "translated";
-        return (
-          <button
-            key={sec.id}
-            type="button"
-            onClick={() => {
-              if (closeMobile) setMobileChaptersOpen(false);
-              onOpenSection(bookId, sec.id);
-            }}
-            className={cn(
-              "relative mb-0.5 grid w-full grid-cols-[24px_1fr] items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-              active
-                ? "bg-paper-raised text-ink shadow-[0_2px_10px_rgba(45,36,23,0.06)]"
-                : "text-ink-soft hover:bg-[var(--hover-tint)] hover:text-ink",
-            )}
-          >
-            {active && (
-              <span
-                aria-hidden="true"
-                className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-accent"
-              />
-            )}
-            <span className="pt-0.5 text-[10px] font-medium tabular-nums text-ink-faint">
-              {String(idx + 1).padStart(2, "0")}
-            </span>
-            <span className="flex items-start gap-1.5 text-[12.5px] leading-snug font-medium">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
-                  ready ? "bg-jade" : "bg-line",
-                )}
-              />
-              <span>{sectionDisplayTitle(sec, idx)}</span>
-            </span>
-          </button>
-        );
-      })}
-    </nav>
-  );
+  const remaining = remainingLabel(readingMinutes, scrollProgress / 100);
+  const inspectorVisible = isWide && Boolean(selectedBlock || sourcePinned);
+  const phoneChromeHidden = chromeHidden && !toolbar && !selectedBlock && !footnotePreview;
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-paper-raised">
-      <AppHeader
-        mode="reader"
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-paper-raised">
+      {/* 手机沉浸模式下仍遮住状态栏区域，避免正文与系统时间重叠 */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top,0px)] bg-paper-raised md:hidden"
+      />
+      <ReaderHeader
         book={book}
         sectionTitle={translatedHeading}
         prefs={prefs}
-        mobileHidden={chromeHidden && !toolbar && !selectedBlock}
+        progress={scrollProgress}
+        remaining={remaining}
+        annotationCount={annotations.length}
+        hidden={phoneChromeHidden}
         onUpdatePrefs={onUpdatePrefs}
         onGoLibrary={onGoLibrary}
-        onOpenBook={onOpenBook}
-        onOpenMobileChapters={() => setMobileChaptersOpen(true)}
+        onOpenBook={() => onOpenBook(bookId)}
+        onOpenChaptersDrawer={() => setChaptersDrawerOpen(true)}
         onOpenAnnotations={() => setAnnotationsOpen(true)}
         onOpenTerms={() => setTermsOpen(true)}
       />
 
-      <div
-        id="main-content"
-        tabIndex={-1}
-        className="flex min-h-0 flex-1 overflow-hidden"
-      >
-        {/* Desktop Collapsible Chapter Sidebar */}
+      <div id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 overflow-hidden">
+        {/* iPad 横屏 / 桌面（>=1024px）：可收起的常驻目录与章内大纲 */}
         <aside
           aria-label="章节目录"
+          aria-hidden={prefs.sidebarCollapsed || undefined}
           className={cn(
-            "hidden shrink-0 flex-col border-r border-line bg-sidebar transition-all duration-200 md:flex",
-            prefs.sidebarCollapsed ? "w-0 overflow-hidden border-r-0 opacity-0" : "w-[268px]",
+            "hidden shrink-0 flex-col overflow-hidden border-line bg-sidebar transition-[width,opacity] duration-300 ease-out lg:flex",
+            prefs.sidebarCollapsed ? "w-0 border-r-0 opacity-0" : "w-[276px] border-r opacity-100",
           )}
         >
-          <div className="border-b border-line-soft px-4 pt-4 pb-3.5">
-            <p className="text-[11px] font-medium text-ink-faint">
-              目录 · {formatNumber(translatedSections)} / {formatNumber(sections.length)} 章已译
-            </p>
-            <h2 className="mt-1 line-clamp-2 font-serif text-base font-semibold text-ink">
+          <div className="w-[276px] border-b border-line-soft px-5 pt-5 pb-4">
+            <h2 className="line-clamp-2 font-serif text-[15px] leading-snug font-semibold text-ink">
               {book?.title || "本书"}
             </h2>
+            <div className="mt-2.5 flex items-center gap-2 text-[11px] text-ink-faint">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-line-soft">
+                <div
+                  className="h-full rounded-full bg-jade"
+                  style={{
+                    width: `${sections.length ? (translatedSections / sections.length) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <span className="tabular-nums">
+                {formatNumber(translatedSections)}/{formatNumber(sections.length)} 已译
+              </span>
+            </div>
           </div>
-          {renderChapterList()}
-          <div className="border-t border-line-soft px-3 py-2.5">
+          <ChapterList
+            className="w-[276px] flex-1 overflow-y-auto overscroll-contain"
+            sections={sections}
+            activeId={sectionId}
+            activeHeadings={chapterHeadings}
+            activeHeadingId={activeHeadingId}
+            onSelect={(id) => onOpenSection(bookId, id)}
+            onSelectHeading={scrollToBlock}
+          />
+          <div className="w-[276px] border-t border-line-soft px-3 py-2.5">
             <Button
               variant="quiet"
               size="sm"
@@ -529,81 +755,17 @@ export function ReaderPage({
           </div>
         </aside>
 
-        {/* Central Editorial Reading Sheet */}
+        {/* 正文 */}
         <section
           ref={mainScrollRef}
           aria-label="中文译文阅读区"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const currentTop = el.scrollTop;
-            const max = Math.max(0, el.scrollHeight - el.clientHeight);
-            const ratio = max > 0 ? Math.min(1, Math.max(0, currentTop / max)) : 0;
-            setScrollProgress(ratio * 100);
-            if (isMobileViewport) {
-              const delta = currentTop - lastScrollTopRef.current;
-              if (currentTop < 48 || max - currentTop < 64) {
-                setChromeHidden(false);
-              } else if (delta > 16) {
-                setChromeHidden(true);
-              } else if (delta < -14) {
-                setChromeHidden(false);
-              }
-              lastScrollTopRef.current = currentTop;
-            }
-            if (toolbar && !isTouchViewport) setToolbar(null);
-            if (progressTimerRef.current) window.clearTimeout(progressTimerRef.current);
-            progressTimerRef.current = window.setTimeout(() => {
-              const containerTop = el.getBoundingClientRect().top + 80;
-              let visibleBlockId: string | undefined;
-              const nodes = el.querySelectorAll<HTMLElement>("[id^='block-']");
-              for (const node of nodes) {
-                const rect = node.getBoundingClientRect();
-                if (rect.bottom >= containerTop) {
-                  visibleBlockId = node.id.replace(/^block-/, "");
-                  break;
-                }
-              }
-              saveBookProgress(bookId, {
-                sectionId,
-                blockId: visibleBlockId,
-                scrollRatio: ratio,
-                updatedAt: Date.now(),
-              });
-              if (serverProgressTimerRef.current) {
-                window.clearTimeout(serverProgressTimerRef.current);
-              }
-              serverProgressTimerRef.current = window.setTimeout(() => {
-                api
-                  .saveReadingProgress(bookId, {
-                    section_id: sectionId,
-                    block_id: visibleBlockId || null,
-                    scroll_ratio: ratio,
-                  })
-                  .then(() => {
-                    queryClient.invalidateQueries({ queryKey: ["book-progress", bookId] });
-                  })
-                  .catch(() => {});
-              }, 900);
-            }, 350);
-          }}
+          onScroll={handleScroll}
           onPointerUp={handleProsePointerUp}
-          className="relative min-w-0 flex-1 overflow-y-auto bg-paper-raised scroll-smooth"
+          onClick={handleProseClick}
+          className="reader-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain bg-paper-raised"
         >
-          {/* 2px Editorial Reading Progress Hairline */}
-          <div className="sticky top-0 z-20 h-[2px] w-full bg-transparent" aria-hidden="true">
-            <div
-              className="h-full bg-accent transition-[width] duration-75"
-              style={{ width: `${scrollProgress.toFixed(2)}%` }}
-            />
-          </div>
-
           {sectionQuery.isLoading ? (
-            <div className="grid min-h-[60vh] place-items-center text-sm text-ink-faint">
-              <div className="flex items-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                正在打开章节…
-              </div>
-            </div>
+            <ReaderSkeleton />
           ) : sectionQuery.isError ? (
             <div className="mx-auto max-w-lg px-6 py-20 text-center">
               <p className="font-serif text-lg font-semibold text-ink">无法读取本章内容</p>
@@ -615,14 +777,20 @@ export function ReaderPage({
               </Button>
             </div>
           ) : (
-            <article className="reader-prose">
+            <article className="reader-prose" key={sectionId}>
               <header className="reader-doc-head">
-                <div className="reader-accent-bar" aria-hidden="true" />
-                <p className="mb-2 text-[11px] font-bold tracking-[0.14em] text-accent uppercase">
-                  {sectionIndex >= 0
-                    ? `第 ${String(sectionIndex + 1).padStart(2, "0")} 节 · `
-                    : ""}
-                  {roleLabel(section?.role)}
+                <p className="reader-eyebrow">
+                  {sectionIndex >= 0 && (
+                    <span className="tabular-nums">
+                      {String(sectionIndex + 1).padStart(2, "0")}
+                      <span className="text-ink-faint">
+                        {" "}
+                        / {String(sections.length).padStart(2, "0")}
+                      </span>
+                    </span>
+                  )}
+                  <span aria-hidden="true" className="reader-eyebrow-rule" />
+                  <span>{roleLabel(section?.role)}</span>
                 </p>
 
                 {titleBlock ? (
@@ -641,30 +809,47 @@ export function ReaderPage({
                   <h1 className="reader-doc-title">{translatedHeading}</h1>
                 )}
 
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-xs text-ink-faint">
-                  <span lang="en" className="font-serif italic">
-                    {section?.title || "Untitled"}
-                  </span>
-                  <span className="h-1 w-1 rounded-full bg-line" aria-hidden="true" />
-                  <Badge tone={status.tone} dot>
-                    {status.label}
-                  </Badge>
-                  <span className="h-1 w-1 rounded-full bg-line" aria-hidden="true" />
-                  <span>
-                    {formatNumber(translatedCount)} / {formatNumber(translatableCount)} 段
-                  </span>
+                {section?.title && section.title !== translatedHeading && (
+                  <p lang="en" className="reader-doc-subtitle">
+                    {section.title}
+                  </p>
+                )}
 
+                <div className="reader-doc-meta">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />约 {readingMinutes} 分钟
+                  </span>
+                  {!quietTranslatedMode && (
+                    <>
+                      <span className="reader-meta-dot" aria-hidden="true" />
+                      <Badge tone={status.tone} dot>
+                        {status.label}
+                      </Badge>
+                      <span className="tabular-nums">
+                        {formatNumber(translatedCount)} / {formatNumber(translatableCount)} 段
+                      </span>
+                    </>
+                  )}
                   {quietTranslatedMode && (
-                    <Button
-                      variant="quiet"
-                      size="xs"
-                      className="ml-auto hidden text-ink-faint hover:text-accent md:inline-flex"
-                      disabled={bookJobActive || !structureConfirmed || translateSectionMutation.isPending}
-                      onClick={() => translateSectionMutation.mutate()}
+                    <button
+                      type="button"
+                      className="reader-meta-action"
+                      disabled={
+                        bookJobActive || !structureConfirmed || translateSectionMutation.isPending
+                      }
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            "重新翻译会覆盖本章当前译文（旧版本保留在修订历史中）。继续？",
+                          )
+                        ) {
+                          translateSectionMutation.mutate();
+                        }
+                      }}
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      重新翻译本章
-                    </Button>
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      重新翻译
+                    </button>
                   )}
                 </div>
 
@@ -713,9 +898,9 @@ export function ReaderPage({
                       </Button>
                     )}
 
-                    <Badge tone={jobRunning ? "amber" : "muted"}>
-                      {jobRunning ? "后台任务运行中" : "整章翻译，逐段写入"}
-                    </Badge>
+                    <span className="text-xs text-ink-faint">
+                      {jobRunning ? "后台翻译中，可继续浏览原文" : "整章翻译，逐段对齐写入"}
+                    </span>
                   </div>
                 )}
 
@@ -740,7 +925,8 @@ export function ReaderPage({
                   }
                   onSelectBlock={handleSelectBlock}
                   onClickAnnotation={handleClickAnnotation}
-                  onGoFootnote={scrollToBlock}
+                  onGoFootnote={handleJumpFootnoteWithReturn}
+                  onPreviewFootnote={handlePreviewFootnote}
                 />
               ) : (
                 <div className="rounded-2xl border border-dashed border-line p-10 text-center text-sm text-ink-faint">
@@ -748,60 +934,74 @@ export function ReaderPage({
                 </div>
               )}
 
-              {/* Bottom Editorial Prev / Next Chapter Navigation */}
-              {(prevSection || nextSection) && (
-                <nav
-                  aria-label="章节切换"
-                  className="mt-16 grid gap-4 border-t border-line pt-7 sm:grid-cols-2"
-                >
-                  {prevSection ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSection(bookId, prevSection.id)}
-                      className="group flex flex-col gap-1.5 rounded-2xl border border-line bg-paper px-5 py-4 text-left transition-all hover:-translate-y-0.5 hover:border-accent hover:bg-paper-raised cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-faint group-hover:text-accent">
-                        <ArrowLeft className="h-3.5 w-3.5" />
-                        上一章
+              {/* 章末：下一章为主行动，上一章为次要入口 */}
+              <footer className="reader-chapter-end" aria-label="章节切换">
+                <div className="reader-chapter-ornament" aria-hidden="true">
+                  <span />◆<span />
+                </div>
+                {nextSection ? (
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    title="下一章（→）"
+                    className="group flex w-full items-center justify-between gap-4 rounded-2xl border border-line bg-paper px-5 py-4 text-left transition-all hover:border-accent/60 hover:shadow-[var(--shadow-sm)] cursor-pointer sm:px-6 sm:py-5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-accent">
+                        继续阅读 · 下一章
                       </span>
-                      <strong className="font-serif text-[15px] leading-snug font-semibold text-ink">
-                        {sectionDisplayTitle(prevSection, sectionIndex - 1)}
-                      </strong>
-                    </button>
-                  ) : (
-                    <div />
-                  )}
-
-                  {nextSection ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSection(bookId, nextSection.id)}
-                      className="group flex flex-col items-end gap-1.5 rounded-2xl border border-line bg-paper px-5 py-4 text-right transition-all hover:-translate-y-0.5 hover:border-accent hover:bg-paper-raised cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-faint group-hover:text-accent">
-                        下一章
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </span>
-                      <strong className="font-serif text-[15px] leading-snug font-semibold text-ink">
+                      <strong className="mt-1 block font-serif text-[17px] leading-snug font-semibold text-ink">
                         {sectionDisplayTitle(nextSection, sectionIndex + 1)}
                       </strong>
-                    </button>
-                  ) : (
-                    <div />
-                  )}
-                </nav>
-              )}
+                      {nextSection.translation_status !== "translated" && (
+                        <span className="mt-1 block text-xs text-ink-faint">
+                          尚未翻译，可在该章开始翻译
+                        </span>
+                      )}
+                    </span>
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-accent text-white transition-transform group-hover:translate-x-0.5">
+                      <ArrowRight className="h-4.5 w-4.5" />
+                    </span>
+                  </button>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-line px-5 py-6 text-center">
+                    <p className="font-serif text-base font-semibold text-ink">全书完</p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => onOpenBook(bookId)}
+                    >
+                      返回书籍概览
+                    </Button>
+                  </div>
+                )}
+                {prevSection && (
+                  <button
+                    type="button"
+                    onClick={goPrev}
+                    title="上一章（←）"
+                    className="mt-3 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium text-ink-faint transition-colors hover:bg-[var(--hover-tint)] hover:text-ink cursor-pointer"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      上一章：{sectionDisplayTitle(prevSection, sectionIndex - 1)}
+                    </span>
+                  </button>
+                )}
+              </footer>
             </article>
           )}
         </section>
 
-        {/* Right-Side English Source Inspector */}
+        {/* 宽屏（>=1024px）：右侧原文对照栏 */}
         {inspectorVisible && (
-          <div className="hidden w-[clamp(310px,28vw,430px)] shrink-0 lg:block">
+          <div className="w-[clamp(320px,28vw,440px)] shrink-0">
             <SourceInspector
               block={selectedBlock}
               allBlocks={blocks}
               pinned={sourcePinned}
+              onSelectBlock={handleStepInspectorBlock}
               onTogglePin={() => setSourcePinned((p) => !p)}
               onClose={() => {
                 setSourcePinned(false);
@@ -812,115 +1012,118 @@ export function ReaderPage({
         )}
       </div>
 
-      {/* Mobile Bottom Thumb Reading Bar (auto-hides on scroll down) */}
-      <nav
-        aria-label="移动端阅读工具栏"
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[var(--header-bg)] pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md transition-transform duration-200 md:hidden",
-          (chromeHidden || Boolean(toolbar) || Boolean(selectedBlock)) &&
-            "translate-y-full pointer-events-none",
-        )}
-      >
-        <div className="grid grid-cols-5 items-center px-1.5 py-1.5">
-          <button
-            type="button"
-            onClick={() => setMobileChaptersOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-ink-soft active:bg-paper-deep/60 cursor-pointer"
-          >
-            <List className="h-4.5 w-4.5" />
-            <span>目录</span>
-          </button>
-
-          <AppearancePopover
-            prefs={prefs}
-            onChange={onUpdatePrefs}
-            align="center"
-            trigger={
-              <button
-                type="button"
-                className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-ink-soft active:bg-paper-deep/60 cursor-pointer"
-              >
-                <Type className="h-4.5 w-4.5" />
-                <span>外观</span>
-              </button>
-            }
-          />
-
-          <button
-            type="button"
-            onClick={() => setAnnotationsOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-ink-soft active:bg-paper-deep/60 cursor-pointer"
-          >
-            <StickyNote className="h-4.5 w-4.5" />
-            <span>笔记</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTermsOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-ink-soft active:bg-paper-deep/60 cursor-pointer"
-          >
-            <BookMarked className="h-4.5 w-4.5" />
-            <span>术语</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (nextSection) onOpenSection(bookId, nextSection.id);
-              else if (prevSection) onOpenSection(bookId, prevSection.id);
-            }}
-            disabled={!nextSection && !prevSection}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-ink-soft active:bg-paper-deep/60 disabled:opacity-40 cursor-pointer"
-          >
-            <span className="text-xs font-semibold tabular-nums text-accent">
-              {Math.round(scrollProgress)}%
-            </span>
-            <span>{nextSection ? "下一章" : "已到章末"}</span>
-          </button>
-        </div>
-      </nav>
-
-      {/* Mobile Bottom-Sheet & iPad Portrait Side-Sheet Source Inspector */}
-      {selectedBlock && (
-        <div className="lg:hidden">
-          <Sheet
-            open={Boolean(selectedBlock)}
-            onOpenChange={(open) => {
-              if (!open) setSelectedBlockId(null);
-            }}
-          >
-            <SheetContent
-              side={isMobileViewport ? "bottom" : "right"}
-              title="原文对照"
-              subtitle={`第 ${selectedBlock.ordinal + 1} 块 · 点击前后段可查看上下文`}
-            >
-              <SourceInspector
-                embedded
-                block={selectedBlock}
-                allBlocks={blocks}
-                pinned={false}
-                onTogglePin={() => {}}
-                onClose={() => setSelectedBlockId(null)}
-              />
-            </SheetContent>
-          </Sheet>
-        </div>
+      {/* 手机沉浸阅读时的角落进度胶囊：被动提示进度，轻点即唤回工具栏 */}
+      {isPhone && phoneChromeHidden && (
+        <button
+          type="button"
+          onClick={() => setChromeHidden(false)}
+          aria-label={`当前阅读进度 ${Math.round(scrollProgress)}%，点击显示工具栏`}
+          className="anim-pop fixed right-3.5 bottom-[calc(env(safe-area-inset-bottom,0px)+12px)] z-30 inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-raised/90 px-3 py-1.5 text-[11px] font-semibold tabular-nums text-ink-soft shadow-[var(--shadow-sm)] backdrop-blur-md active:scale-95 cursor-pointer"
+        >
+          <SlidersHorizontal className="h-3 w-3 text-accent" />
+          <span>{Math.round(scrollProgress)}%</span>
+        </button>
       )}
 
-      {/* Mobile Chapters Sheet */}
-      <Sheet open={mobileChaptersOpen} onOpenChange={setMobileChaptersOpen}>
-        <SheetContent side="left" title={book?.title || "章节目录"} subtitle="点击章节切换阅读">
-          <div className="-mx-4">{renderChapterList(true)}</div>
+      {/* 跳至章末脚注后的返回胶囊 */}
+      {returnScrollTop !== null && (
+        <button
+          type="button"
+          onClick={() => {
+            mainScrollRef.current?.scrollTo({ top: returnScrollTop, behavior: "smooth" });
+            setReturnScrollTop(null);
+          }}
+          className="anim-toolbar-docked fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom,0px)+108px)] z-40 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-ink px-3.5 py-2 text-xs font-semibold text-paper-raised shadow-[var(--shadow-lg)] transition-opacity hover:opacity-92 md:bottom-6 cursor-pointer"
+        >
+          <CornerUpLeft className="h-3.5 w-3.5" />
+          <span>返回刚才阅读处</span>
+        </button>
+      )}
+
+      <ReaderMobileBar
+        hidden={phoneChromeHidden || Boolean(toolbar) || Boolean(selectedBlock) || Boolean(footnotePreview)}
+        prefs={prefs}
+        progress={scrollProgress}
+        chapterIndex={Math.max(0, sectionIndex)}
+        chapterCount={sections.length}
+        remaining={remaining}
+        hasPrev={Boolean(prevSection)}
+        hasNext={Boolean(nextSection)}
+        onPrev={goPrev}
+        onNext={goNext}
+        onUpdatePrefs={onUpdatePrefs}
+        onOpenChapters={() => setChaptersDrawerOpen(true)}
+        onOpenAnnotations={() => setAnnotationsOpen(true)}
+        onOpenTerms={() => setTermsOpen(true)}
+      />
+
+      {/* 手机底部抽屉 / iPad 竖屏侧抽屉：中英并列原文对照 */}
+      {!isWide && selectedBlock && (
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setSelectedBlockId(null);
+          }}
+        >
+          <SheetContent
+            side={isPhone ? "bottom" : "right"}
+            title="原文核对"
+            subtitle="中英逐段对齐 · 可切换上下段或查看修订历史"
+          >
+            <SourceInspector
+              embedded
+              block={selectedBlock}
+              allBlocks={blocks}
+              pinned={false}
+              onSelectBlock={handleStepInspectorBlock}
+              onTogglePin={() => {}}
+              onClose={() => setSelectedBlockId(null)}
+            />
+          </SheetContent>
+        </Sheet>
+      )}
+
+      {/* 手机 & iPad 竖屏：章节目录与章内大纲抽屉 */}
+      <Sheet open={chaptersDrawerOpen} onOpenChange={setChaptersDrawerOpen}>
+        <SheetContent
+          side="left"
+          title={book?.title || "章节目录"}
+          subtitle={`${formatNumber(sections.length)} 章 · ${formatNumber(translatedSections)} 章已译`}
+        >
+          <ChapterList
+            className="-mx-4 -my-2"
+            sections={sections}
+            activeId={sectionId}
+            activeHeadings={chapterHeadings}
+            activeHeadingId={activeHeadingId}
+            onSelect={(id) => {
+              setChaptersDrawerOpen(false);
+              onOpenSection(bookId, id);
+            }}
+            onSelectHeading={(blockId) => {
+              setChaptersDrawerOpen(false);
+              scrollToBlock(blockId);
+            }}
+          />
         </SheetContent>
       </Sheet>
 
-      {/* Floating / Touch-Docked Selection & Annotation Toolbar */}
+      {footnotePreview && (
+        <FootnotePreviewCard
+          block={footnotePreview.block}
+          label={footnotePreview.label}
+          rect={footnotePreview.rect}
+          docked={dockFloating}
+          onJumpToEnd={() => handleJumpFootnoteWithReturn(footnotePreview.block.id)}
+          onClose={() => setFootnotePreview(null)}
+        />
+      )}
+
       {toolbar && (
         <SelectionToolbar
           rect={toolbar.rect}
           mode={toolbar.mode}
-          docked={isTouchViewport}
+          docked={dockFloating}
           hasNote={toolbar.mode === "existing" && Boolean(toolbar.annotation.note?.trim())}
           onDismiss={() => {
             setToolbar(null);
@@ -951,7 +1154,6 @@ export function ReaderPage({
         />
       )}
 
-      {/* Annotation Note Dialog */}
       <AnnotationEditorDialog
         open={Boolean(editor)}
         quote={
@@ -973,17 +1175,23 @@ export function ReaderPage({
         }}
       />
 
-      {/* Annotations & Terms Drawers */}
       <AnnotationsDrawer
         open={annotationsOpen}
         bookId={bookId}
+        currentSectionId={sectionId}
         sections={sections}
         onOpenChange={setAnnotationsOpen}
         onJump={handleJumpAnnotation}
         onEdit={(ann) => setEditor({ mode: "edit", annotation: ann })}
       />
 
-      <TermsDrawer open={termsOpen} bookId={bookId} onOpenChange={setTermsOpen} />
+      <TermsDrawer
+        open={termsOpen}
+        bookId={bookId}
+        currentSectionBlockIds={currentBlockIds}
+        onJumpBlock={scrollToBlock}
+        onOpenChange={setTermsOpen}
+      />
     </div>
   );
 }

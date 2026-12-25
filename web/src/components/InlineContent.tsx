@@ -16,6 +16,7 @@ interface InlineContentProps {
   activeAnnotationId?: string | null;
   onClickAnnotation?: (annotationId: string, anchorEl: HTMLElement) => void;
   onGoFootnote?: (noteBlockId: string) => void;
+  onPreviewFootnote?: (noteBlockId: string, anchorEl: HTMLElement, label: string) => void;
 }
 
 export function InlineContent({
@@ -27,6 +28,7 @@ export function InlineContent({
   activeAnnotationId = null,
   onClickAnnotation,
   onGoFootnote,
+  onPreviewFootnote,
 }: InlineContentProps) {
   const pieces = tokenizeInlineText(text, metadata, extraMathSpans);
 
@@ -69,10 +71,15 @@ export function InlineContent({
               key={`f-${idx}-${piece.rawStart}`}
               type="button"
               className="footnote-ref"
-              title={noteId ? `跳转到脚注 ${label}` : `脚注 ${label}`}
+              title={noteId ? `查看脚注 ${label}` : `脚注 ${label}`}
               onClick={(event) => {
                 event.stopPropagation();
-                if (noteId) onGoFootnote?.(noteId);
+                if (!noteId) return;
+                if (onPreviewFootnote) {
+                  onPreviewFootnote(noteId, event.currentTarget, label);
+                } else {
+                  onGoFootnote?.(noteId);
+                }
               }}
             >
               {label}

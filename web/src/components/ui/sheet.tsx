@@ -24,18 +24,27 @@ export function SheetContent({
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
         className={cn(
-          "fixed inset-0 z-50 backdrop-blur-[2px]",
+          "anim-overlay fixed inset-0 z-50 backdrop-blur-[2px]",
           isBottom ? "bg-black/28" : "bg-black/35",
         )}
       />
       <DialogPrimitive.Content
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => {
+          if (props.onOpenAutoFocus) {
+            props.onOpenAutoFocus(event);
+            return;
+          }
+          event.preventDefault();
+          (event.currentTarget as HTMLElement | null)?.focus();
+        }}
         className={cn(
           "fixed z-50 flex flex-col bg-paper-raised text-ink shadow-[var(--shadow-lg)] outline-none",
           isBottom
-            ? "inset-x-0 bottom-0 max-h-[74dvh] rounded-t-3xl border-t border-line pb-[env(safe-area-inset-bottom,0px)]"
+            ? "anim-sheet-bottom inset-x-0 bottom-0 max-h-[82dvh] rounded-t-3xl border-t border-line pb-[env(safe-area-inset-bottom,0px)]"
             : side === "right"
-              ? "top-0 right-0 bottom-0 w-[min(460px,92vw)] border-l border-line pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]"
-              : "top-0 bottom-0 left-0 w-[min(400px,88vw)] border-r border-line pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]",
+              ? "anim-sheet-right top-0 right-0 bottom-0 w-[min(460px,92vw)] border-l border-line pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]"
+              : "anim-sheet-left top-0 bottom-0 left-0 w-[min(380px,86vw)] border-r border-line pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]",
           className,
         )}
         {...props}
@@ -67,10 +76,10 @@ export function SheetContent({
             )}
           </div>
           <DialogPrimitive.Close
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-ink-soft hover:border-accent/40 hover:text-ink cursor-pointer"
+            className="-mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-[var(--hover-tint)] hover:text-ink cursor-pointer"
             aria-label="关闭"
           >
-            <X className="h-4 w-4" />
+            <X className="h-[18px] w-[18px]" />
           </DialogPrimitive.Close>
         </div>
         <div

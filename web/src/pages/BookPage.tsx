@@ -171,7 +171,6 @@ export function BookPage({
     return (
       <div className="min-h-screen">
         <AppHeader
-          mode="app"
           prefs={prefs}
           onUpdatePrefs={onUpdatePrefs}
           onGoLibrary={onGoLibrary}
@@ -190,7 +189,6 @@ export function BookPage({
     return (
       <div className="min-h-screen">
         <AppHeader
-          mode="app"
           prefs={prefs}
           onUpdatePrefs={onUpdatePrefs}
           onGoLibrary={onGoLibrary}
@@ -239,7 +237,6 @@ export function BookPage({
   return (
     <div className="min-h-screen">
       <AppHeader
-        mode="app"
         book={book}
         prefs={prefs}
         onUpdatePrefs={onUpdatePrefs}
@@ -318,6 +315,16 @@ export function BookPage({
                 >
                   <Check className="h-4 w-4" />
                   确认目录结构
+                </Button>
+              )}
+
+              {!bookCompleted && (resumeSection || translatedSections > 0) && primaryReadSection && (
+                <Button
+                  variant="secondary"
+                  onClick={() => onOpenSection(book.id, primaryReadSection.id)}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  {resumeSection ? "继续阅读" : "阅读已译章节"}
                 </Button>
               )}
 

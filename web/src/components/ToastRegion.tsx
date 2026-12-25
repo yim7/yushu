@@ -30,15 +30,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={{ pushToast }}>
       {children}
       <div
-        className="pointer-events-none fixed right-5 bottom-5 z-[120] flex max-w-sm flex-col gap-2"
-        aria-live="assertive"
+        className="pointer-events-none fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+12px)] z-[120] flex flex-col items-center gap-2 sm:inset-x-auto sm:top-auto sm:right-5 sm:bottom-5 sm:items-end"
+        aria-live="polite"
         aria-atomic="true"
       >
         {items.map((item) => (
           <div
             key={item.id}
+            role={item.tone === "error" ? "alert" : "status"}
             className={cn(
-              "pointer-events-auto rounded-xl border px-4 py-3 text-sm font-medium shadow-[var(--shadow-lg)]",
+              "anim-pop pointer-events-auto max-w-sm rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-[var(--shadow-lg)]",
               item.tone === "error"
                 ? "border-danger/40 bg-accent-wash text-danger"
                 : "border-line bg-ink text-paper-raised",

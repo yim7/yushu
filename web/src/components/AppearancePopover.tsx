@@ -1,164 +1,285 @@
-import { Languages, Type } from "lucide-react";
+import { Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import type * as React from "react";
-import { Button } from "@/components/ui/button";
+import { useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { PHONE_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import type { ReaderDensity, ReaderPrefs, ReaderTheme } from "@/lib/types";
+import { FONT_SIZE_MAX, FONT_SIZE_MIN } from "@/lib/prefs";
+import type { ReaderDensity, ReaderFont, ReaderPrefs, ReaderTheme } from "@/lib/types";
+
+interface AppearancePanelProps {
+  prefs: ReaderPrefs;
+  onChange: (patch: Partial<ReaderPrefs>) => void;
+  /** 阅读页才显示「中文 / 双语」切换；书架页只调外观。 */
+  showReadingMode?: boolean;
+}
+
+const THEMES: Array<{
+  id: ReaderTheme;
+  label: string;
+  bg: string;
+  fg: string;
+  icon?: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "auto", label: "自动", bg: "linear-gradient(135deg,#fffdf9 50%,#1c1b18 50%)", fg: "#8b8375", icon: Monitor },
+  { id: "paper", label: "宣纸", bg: "#fffdf9", fg: "#221f1a", icon: Sun },
+  { id: "sepia", label: "羊皮", bg: "#f4ecdc", fg: "#2c2419" },
+  { id: "night", label: "暗夜", bg: "#1c1b18", fg: "#e7e1d5", icon: Moon },
+];
+
+const DENSITIES: Array<{ id: ReaderDensity; label: string; lines: number }> = [
+  { id: "compact", label: "紧凑", lines: 4 },
+  { id: "comfortable", label: "适中", lines: 3 },
+  { id: "airy", label: "宽松", lines: 2 },
+];
+
+const FONTS: Array<{ id: ReaderFont; label: string; sample: string; className: string }> = [
+  { id: "serif", label: "宋体", sample: "永", className: "font-serif" },
+  { id: "sans", label: "黑体", sample: "永", className: "font-sans" },
+];
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return <p className="mb-2 text-[11px] font-semibold tracking-[0.08em] text-ink-faint">{children}</p>;
+}
+
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: Array<{ id: T; node: React.ReactNode; title?: string }>;
+  onChange: (id: T) => void;
+  label: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="grid gap-1 rounded-xl bg-paper-soft p-1"
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={opt.title}
+            onClick={() => onChange(opt.id)}
+            className={cn(
+              "flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold transition-all cursor-pointer",
+              active
+                ? "bg-paper-raised text-ink shadow-[0_1px_3px_rgba(40,30,20,0.12)]"
+                : "text-ink-soft hover:text-ink",
+            )}
+          >
+            {opt.node}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AppearancePanel({ prefs, onChange, showReadingMode = false }: AppearancePanelProps) {
+  const canShrink = prefs.fontSize > FONT_SIZE_MIN;
+  const canGrow = prefs.fontSize < FONT_SIZE_MAX;
+  return (
+    <div className="space-y-5">
+      {showReadingMode && (
+        <div>
+          <SectionLabel>阅读模式</SectionLabel>
+          <Segmented
+            label="阅读模式"
+            value={prefs.bilingualInline ? "bi" : "zh"}
+            onChange={(id) => onChange({ bilingualInline: id === "bi" })}
+            options={[
+              { id: "zh", node: "仅中文", title: "安静阅读译文，点击段落查看原文" },
+              { id: "bi", node: "中英对照", title: "每段译文下方附英文原文" },
+            ]}
+          />
+        </div>
+      )}
+
+      <div>
+        <SectionLabel>字号</SectionLabel>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="icon"
+            size="icon"
+            className="h-10 w-10 shrink-0"
+            disabled={!canShrink}
+            onClick={() => onChange({ fontSize: prefs.fontSize - 1 })}
+            aria-label="减小字号"
+          >
+            <Minus className="h-4 w-4" />
+          </Button>
+          <div className="relative flex-1">
+            <input
+              type="range"
+              min={FONT_SIZE_MIN}
+              max={FONT_SIZE_MAX}
+              step={1}
+              value={prefs.fontSize}
+              onChange={(e) => onChange({ fontSize: Number(e.currentTarget.value) })}
+              aria-label="正文字号"
+              aria-valuetext={`${prefs.fontSize} 像素`}
+              className="reader-range w-full"
+              style={
+                {
+                  "--range-fill": `${((prefs.fontSize - FONT_SIZE_MIN) / (FONT_SIZE_MAX - FONT_SIZE_MIN)) * 100}%`,
+                } as React.CSSProperties
+              }
+            />
+            <div className="mt-1 flex justify-between text-[10px] text-ink-faint" aria-hidden="true">
+              <span className="font-serif text-[12px]">A</span>
+              <span className="tabular-nums font-semibold text-ink-soft">{prefs.fontSize}</span>
+              <span className="font-serif text-[17px] leading-none">A</span>
+            </div>
+          </div>
+          <Button
+            variant="icon"
+            size="icon"
+            className="h-10 w-10 shrink-0"
+            disabled={!canGrow}
+            onClick={() => onChange({ fontSize: prefs.fontSize + 1 })}
+            aria-label="增大字号"
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <SectionLabel>字体</SectionLabel>
+          <Segmented
+            label="正文字体"
+            value={prefs.fontFamily}
+            onChange={(id) => onChange({ fontFamily: id })}
+            options={FONTS.map((f) => ({
+              id: f.id,
+              node: <span className={f.className}>{f.label}</span>,
+            }))}
+          />
+        </div>
+        <div>
+          <SectionLabel>行距</SectionLabel>
+          <Segmented
+            label="行距与版宽"
+            value={prefs.density}
+            onChange={(id) => onChange({ density: id })}
+            options={DENSITIES.map((d) => ({
+              id: d.id,
+              title: d.label,
+              node: (
+                <span className="flex flex-col items-center" aria-label={d.label}>
+                  <span
+                    aria-hidden="true"
+                    className="flex w-4 flex-col"
+                    style={{ gap: `${5 - d.lines}px` }}
+                  >
+                    {Array.from({ length: d.lines }).map((_, i) => (
+                      <span key={i} className="h-[1.5px] rounded bg-current" />
+                    ))}
+                  </span>
+                </span>
+              ),
+            }))}
+          />
+        </div>
+      </div>
+
+      <div>
+        <SectionLabel>主题</SectionLabel>
+        <div role="radiogroup" aria-label="纸张主题" className="grid grid-cols-4 gap-2">
+          {THEMES.map((item) => {
+            const active = prefs.theme === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => onChange({ theme: item.id })}
+                className="group flex flex-col items-center gap-1.5 cursor-pointer"
+              >
+                <span
+                  className={cn(
+                    "grid h-11 w-full place-items-center rounded-xl border font-serif text-[15px] font-semibold transition-all",
+                    active
+                      ? "border-accent ring-2 ring-accent/25"
+                      : "border-line group-hover:border-ink-faint",
+                  )}
+                  style={{ background: item.bg, color: item.fg }}
+                  aria-hidden="true"
+                >
+                  {item.id === "auto" && Icon ? (
+                    <Icon className="h-4 w-4 text-[#8b8375]" />
+                  ) : (
+                    "文"
+                  )}
+                </span>
+                <span
+                  className={cn(
+                    "text-[11px] font-medium",
+                    active ? "text-accent" : "text-ink-soft",
+                  )}
+                >
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface AppearancePopoverProps {
   prefs: ReaderPrefs;
   onChange: (patch: Partial<ReaderPrefs>) => void;
-  trigger?: React.ReactNode;
+  trigger: React.ReactNode;
   align?: "start" | "center" | "end";
+  showReadingMode?: boolean;
 }
 
-const THEMES: Array<{ id: ReaderTheme; label: string; swatch: string }> = [
-  { id: "paper", label: "宣纸", swatch: "bg-[#fffdf9]" },
-  { id: "sepia", label: "羊皮", swatch: "bg-[#ede4d2]" },
-  { id: "night", label: "暗夜", swatch: "bg-[#1c1b18]" },
-];
-
-const DENSITIES: Array<{ id: ReaderDensity; label: string }> = [
-  { id: "compact", label: "紧凑" },
-  { id: "comfortable", label: "舒适" },
-  { id: "airy", label: "宽松" },
-];
-
+/**
+ * 外观设置入口：桌面 / iPad 锚定为气泡面板；手机竖屏改为底部抽屉，
+ * 避免气泡被底部工具栏或软键盘遮挡，也方便单手操作。
+ */
 export function AppearancePopover({
   prefs,
   onChange,
   trigger,
   align = "end",
+  showReadingMode,
 }: AppearancePopoverProps) {
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const [open, setOpen] = useState(false);
+  if (isPhone) {
+    return (
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetTrigger asChild>{trigger}</SheetTrigger>
+        <SheetContent side="bottom" title="阅读外观" subtitle="设置会保存在这台设备上">
+          <AppearancePanel prefs={prefs} onChange={onChange} showReadingMode={showReadingMode} />
+        </SheetContent>
+      </Sheet>
+    );
+  }
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        {trigger || (
-          <Button variant="secondary" aria-label="阅读外观设置">
-            <Type className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">外观</span>
-          </Button>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align={align} className="space-y-4">
-        <div className="space-y-2">
-          <p className="text-[11px] font-semibold tracking-wider text-ink-faint">阅读模式</p>
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-paper p-1">
-            <button
-              type="button"
-              onClick={() => onChange({ bilingualInline: false })}
-              aria-pressed={!prefs.bilingualInline}
-              className={cn(
-                "rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-                !prefs.bilingualInline
-                  ? "bg-paper-raised text-accent shadow-xs"
-                  : "text-ink-soft hover:text-ink",
-              )}
-            >
-              安静中文
-            </button>
-            <button
-              type="button"
-              onClick={() => onChange({ bilingualInline: true })}
-              aria-pressed={prefs.bilingualInline}
-              className={cn(
-                "inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-                prefs.bilingualInline
-                  ? "bg-paper-raised text-accent shadow-xs"
-                  : "text-ink-soft hover:text-ink",
-              )}
-            >
-              <Languages className="h-3.5 w-3.5" />
-              逐段双语
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-[11px] font-semibold tracking-wider text-ink-faint">纸张主题</p>
-          <div className="grid grid-cols-3 gap-2">
-            {THEMES.map((item) => {
-              const active = prefs.theme === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onChange({ theme: item.id })}
-                  aria-pressed={active}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer",
-                    active
-                      ? "border-accent bg-accent-wash text-accent"
-                      : "border-line bg-paper text-ink hover:border-accent/40",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "h-3 w-3 rounded-full border border-black/15",
-                      item.swatch,
-                    )}
-                    aria-hidden="true"
-                  />
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-[11px] font-semibold tracking-wider text-ink-faint">正文字号</p>
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="rounded-xl"
-              disabled={prefs.fontSize <= 15}
-              onClick={() => onChange({ fontSize: Math.max(15, prefs.fontSize - 1) })}
-              aria-label="减小字号"
-            >
-              A-
-            </Button>
-            <span className="min-w-14 text-center text-xs font-semibold tabular-nums text-ink-soft">
-              {prefs.fontSize} px
-            </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="rounded-xl"
-              disabled={prefs.fontSize >= 23}
-              onClick={() => onChange({ fontSize: Math.min(23, prefs.fontSize + 1) })}
-              aria-label="增大字号"
-            >
-              A+
-            </Button>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-[11px] font-semibold tracking-wider text-ink-faint">行距与版宽</p>
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-paper p-1">
-            {DENSITIES.map((item) => {
-              const active = prefs.density === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onChange({ density: item.id })}
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-                    active
-                      ? "bg-paper-raised text-accent shadow-xs"
-                      : "text-ink-soft hover:text-ink",
-                  )}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent align={align} className="w-[320px] p-5">
+        <AppearancePanel prefs={prefs} onChange={onChange} showReadingMode={showReadingMode} />
       </PopoverContent>
     </Popover>
   );

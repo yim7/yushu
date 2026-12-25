@@ -21,12 +21,14 @@ export function SelectionToolbar({
   onDelete,
   onDismiss,
 }: SelectionToolbarProps) {
-  const left = Math.max(110, Math.min(window.innerWidth - 110, rect.left + rect.width / 2));
-  const top = Math.max(72, rect.top - 12);
+  const left = Math.max(120, Math.min(window.innerWidth - 120, rect.left + rect.width / 2));
+  // 选区贴近顶栏时改为显示在选区下方，避免被顶栏遮住
+  const placeBelow = rect.top < 120;
+  const top = placeBelow ? rect.bottom + 10 : rect.top - 10;
 
   const positionClass = docked
-    ? "fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom,0px)+18px)] z-50 flex -translate-x-1/2 items-center overflow-hidden rounded-full border border-white/15 bg-[#2d2b27]/95 text-white shadow-[0_14px_38px_rgba(20,16,12,0.42)] backdrop-blur-md"
-    : "fixed z-50 flex -translate-x-1/2 -translate-y-full items-center overflow-hidden rounded-xl border border-white/15 bg-[#2d2b27] text-white shadow-[0_14px_36px_rgba(25,20,14,0.34)]";
+    ? "anim-toolbar-docked fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom,0px)+20px)] z-50 flex -translate-x-1/2 items-center overflow-hidden rounded-full border border-white/15 bg-[#2d2b27]/95 text-white shadow-[0_14px_38px_rgba(20,16,12,0.42)] backdrop-blur-md"
+    : `anim-pop fixed z-50 flex -translate-x-1/2 items-center overflow-hidden rounded-xl border border-white/15 bg-[#2d2b27] text-white shadow-[0_14px_36px_rgba(25,20,14,0.34)] ${placeBelow ? "" : "-translate-y-full"}`;
 
   const btnPadding = docked ? "px-4 py-3 text-sm" : "px-3.5 py-2.5 text-xs";
 

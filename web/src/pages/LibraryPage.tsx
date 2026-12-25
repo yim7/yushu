@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, Search, Upload } from "lucide-react";
+import { BookOpen, Loader2, Plus, Search, Upload } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { useToast } from "@/components/ToastRegion";
@@ -9,15 +9,22 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatNumber, sourceFormatLabel } from "@/lib/format";
+import { getBookProgress } from "@/lib/progress";
 import type { Book, ReaderPrefs } from "@/lib/types";
 
 interface LibraryPageProps {
   prefs: ReaderPrefs;
   onUpdatePrefs: (patch: Partial<ReaderPrefs>) => void;
   onOpenBook: (bookId: string) => void;
+  onOpenSection?: (bookId: string, sectionId: string) => void;
 }
 
-export function LibraryPage({ prefs, onUpdatePrefs, onOpenBook }: LibraryPageProps) {
+export function LibraryPage({
+  prefs,
+  onUpdatePrefs,
+  onOpenBook,
+  onOpenSection,
+}: LibraryPageProps) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const [query, setQuery] = useState("");
@@ -64,7 +71,6 @@ export function LibraryPage({ prefs, onUpdatePrefs, onOpenBook }: LibraryPagePro
   return (
     <div className="min-h-screen">
       <AppHeader
-        mode="app"
         prefs={prefs}
         onUpdatePrefs={onUpdatePrefs}
         onGoLibrary={() => window.scrollTo({ top: 0, behavior: "smooth" })}
@@ -218,7 +224,12 @@ export function LibraryPage({ prefs, onUpdatePrefs, onOpenBook }: LibraryPagePro
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {filteredBooks.map((book) => (
-                <BookCard key={book.id} book={book} onOpen={onOpenBook} />
+                <BookCard
+                  key={book.id}
+                  book={book}
+                  onOpen={onOpenBook}
+                  onResume={onOpenSection}
+                />
               ))}
             </div>
           )}
@@ -228,9 +239,18 @@ export function LibraryPage({ prefs, onUpdatePrefs, onOpenBook }: LibraryPagePro
   );
 }
 
-function BookCard({ book, onOpen }: { book: Book; onOpen: (id: string) => void }) {
+function BookCard({
+  book,
+  onOpen,
+  onResume,
+}: {
+  book: Book;
+  onOpen: (id: string) => void;
+  onResume?: (bookId: string, sectionId: string) => void;
+}) {
   const format = sourceFormatLabel(book.filename);
   const confirmed = Boolean(book.structure_confirmed);
+  const progress = getBookProgress(book.id);
   return (
     <article
       tabIndex={0}
@@ -250,9 +270,24 @@ function BookCard({ book, onOpen }: { book: Book; onOpen: (id: string) => void }
         className="absolute inset-y-0 left-0 w-1 bg-accent/85 transition-all group-hover:w-1.5 group-hover:bg-accent"
       />
       <div>
-        <p className="text-[10px] font-bold tracking-[0.12em] text-ink-faint uppercase">
-          {(book.language || "EN").toUpperCase()} · {format}
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[10px] font-bold tracking-[0.12em] text-ink-faint uppercase">
+            {(book.language || "EN").toUpperCase()} · {format}
+          </p>
+          {progress && onResume && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onResume(book.id, progress.sectionId);
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-accent-wash px-2.5 py-0.5 text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-white cursor-pointer"
+            >
+              <BookOpen className="h-3 w-3" />
+              <span>继续读</span>
+            </button>
+          )}
+        </div>
         <h3 className="mt-2 line-clamp-3 font-serif text-[19px] leading-[1.35] font-semibold text-ink transition-colors group-hover:text-accent">
           {book.title || "未命名书籍"}
         </h3>

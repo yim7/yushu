@@ -46,14 +46,25 @@ export function AnnotationEditorDialog({
           </blockquote>
 
           <div className="space-y-1.5">
-            <label htmlFor="annotation-note-input" className="text-xs font-semibold text-ink-soft">
-              笔记内容（可留空仅保留高亮）
-            </label>
+            <div className="flex items-baseline justify-between gap-2">
+              <label htmlFor="annotation-note-input" className="text-xs font-semibold text-ink-soft">
+                笔记内容（可留空仅保留高亮）
+              </label>
+              <span className="hidden text-[11px] text-ink-faint sm:inline">
+                ⌘ / Ctrl + Enter 保存
+              </span>
+            </div>
             <Textarea
               id="annotation-note-input"
               rows={5}
               value={note}
               onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !saving) {
+                  e.preventDefault();
+                  onSave(note.trim());
+                }
+              }}
               placeholder="记录你的理解、疑问或交叉引用…"
               autoFocus
             />

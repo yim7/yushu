@@ -12,8 +12,19 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>译书 · 忠实、可追溯的双语阅读</title>
-    <script type="module" crossorigin src="/assets/index-5pp-EIbP.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-D-3wVW3F.css">
+    <script>
+      // 首帧前应用主题，避免夜间打开时白屏闪烁
+      (function () {
+        try {
+          var p = JSON.parse(localStorage.getItem("yushu:reader-prefs:v1") || "{}");
+          var t = p.theme || "auto";
+          if (t === "auto") t = matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "paper";
+          if (t === "paper" || t === "sepia" || t === "night") document.documentElement.setAttribute("data-theme", t);
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-DgMCyJBA.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CQSJmczV.css">
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到正文</a>
